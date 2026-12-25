@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phone Guard 360 Admin</title>
+<style>
+:root{--bg:#000;--card:#111827;--g:#16A34A;--au:#D4AF37;--m:#9ca3af;--r:#dc2626}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:#fff}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:2px solid var(--au);position:sticky;top:0;background:#000;z-index:5}
+h1{font-size:18px;margin:0;color:var(--au)}h2{font-size:16px;color:var(--au);margin:18px 0 6px}
+main{padding:12px;max-width:900px;margin:auto}.grid{display:grid;gap:12px}
+.card{background:var(--card);border-radius:12px;padding:12px}.row{display:flex;gap:14px;flex-wrap:wrap}
+.b{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;margin:2px 4px 2px 0}
+.ONLINE{background:var(--g)}.OFFLINE{background:#4b5563}.STALE{background:var(--au);color:#000}
+.PEND{background:#2563eb}.CONF{background:#0f766e}.LOST{background:var(--r)}.WARN{background:#ea580c}
+button,a.btn{display:inline-block;background:var(--g);color:#fff;border:0;border-radius:8px;padding:9px 11px;margin:4px 4px 0 0;font-weight:600;font-size:14px;text-decoration:none}
+button.o,a.o{background:#374151}button.d{background:var(--r)}a.wa{background:#25D366;color:#000}
+img.ph{width:72px;height:72px;object-fit:cover;border-radius:8px;margin:4px 4px 0 0;cursor:pointer}
+img.big{width:100%;height:auto;max-height:80vh;object-fit:contain}
+.m,small{color:var(--m)}.n{font-size:22px;font-weight:700;color:var(--au)}p{margin:6px 0}
+.ev{border-top:1px solid #1f2937;padding-top:8px;margin-top:8px}
+.MGD{background:#7c3aed}input,select{width:100%;background:#0b1220;color:#fff;border:1px solid #374151;border-radius:8px;padding:9px;margin:4px 0 8px}label{font-size:13px;color:var(--m)}pre{white-space:pre-wrap;word-break:break-all;font-size:11px;background:#0b1220;padding:8px;border-radius:8px}#qr{background:#fff;padding:12px;display:inline-block;border-radius:8px;margin-top:8px}
+</style><script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script></head><body>
+<header><h1>PHONE GUARD 360</h1><div><span id="who" class="m"></span> <button class="o" id="out" hidden>Sign out</button></div></header>
+<main id="app"><div class="card">Loading…</div></main>
+<main id="enroll" hidden>
+  <h2>Enrol a company-owned phone</h2>
+  <div class="card">
+    <p class="m">Company-owned phones only, with the staff member present and informed. The phone must be <b>factory reset</b>. On its first welcome screen, tap the screen <b>6 times</b>, then scan this QR code. Android shows "managed by your organization".</p>
+    <label>Company name (shown on the phone)</label><input id="e_co" value="Your Company">
+    <label>App download link (public link to the APK)</label><input id="e_url" value="https://raw.githubusercontent.com/maxwellkimtai75-tech/pg360-admin/main/PhoneGuard360.apk">
+    <label>App signature checksum (already filled in for your app)</label><input id="e_sum" value="weOEP_HY6zivP5n8pJJBivyb-dyQTgoScyTLfAWkhBI">
+    <label>Wi-Fi name (optional, so the phone can download the app)</label><input id="e_ssid" placeholder="Wi-Fi name">
+    <label>Wi-Fi password (optional, it goes into the QR code)</label><input id="e_pw" placeholder="Wi-Fi password">
+    <button id="e_go">Make QR code</button><button class="o" id="e_copy">Copy QR text</button>
+    <div id="qr"></div><pre id="e_json" hidden></pre>
+    <p class="m">Show this QR only to the person being enrolled. Staff download link for personal phones: your public <b>download.html</b> page.</p>
+  </div>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,query,orderBy,limit,onSnapshot,addDoc,getDocs,serverTimestamp,Timestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const API_KEY="AIzaSyBpxAnliPI2xszD_2LCzbr1aHzVzBdMT5U";                       // the only value to fill in
+const ADMIN_UID="B9rglhXgjJYMU32I0962NU3QZmF2";
+const app=initializeApp({apiKey:API_KEY,authDomain:"phoneguard360.firebaseapp.com",projectId:"phoneguard360"});
+const auth=getAuth(app),db=getFirestore(app),root=document.getElementById("app");
+
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ms=v=>!v?0:v.toMillis?v.toMillis():typeof v==="number"?v:(Date.parse(v)||0);
+const ago=t=>{if(!t)return"never";const m=Math.round((Date.now()-t)/6e4);return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" d ago"};
+const when=t=>t?new Date(t).toLocaleString():"-";
+const mapUrl=(a,b)=>`https://www.google.com/maps?q=${a},${b}`;
+const wa=t=>"https://wa.me/?text="+encodeURIComponent(t);
+const NAMES={failed_unlock:"Wrong PIN photo",failed_unlock_blank:"Wrong PIN (blank photo)",sim_changed:"SIM card changed",device_restart:"Phone restarted",power_off:"Phone switched off",test_camera:"Camera test",locate_result:"Location check"};
+const label=t=>NAMES[t]||t||"event";
+const photo=e=>e.photoBase64?"data:image/jpeg;base64,"+e.photoBase64:"";
+
+let status={},events=[],devices=[],cmds=[],consents={},audit=[];
+
+function render(){
+  const ids=new Set([...Object.keys(status),...events.map(e=>e.ownerUid),...devices.map(d=>d.ownerUid)].filter(Boolean));
+  let on=0,off=0,lost=0,alerts24=0;
+  const day=Date.now()-864e5;
+  events.forEach(e=>{if((ms(e.time)>day)&&/failed_unlock|sim_changed|power_off/.test(e.type||""))alerts24++});
+  const cards=[...ids].map(uid=>{
+    const st=status[uid]||{},dev=devices.find(d=>d.ownerUid===uid)||{};
+    const name=consents[uid]?.email||dev.email||("Phone "+uid.slice(0,6));
+    const mine=events.filter(e=>e.ownerUid===uid);
+    const seen=Math.max(ms(st.syncedAt),ms(st.time),mine[0]?ms(mine[0].time):0),isOn=Date.now()-seen<45*6e4;
+    const hasLoc=st.lat!=null&&st.lng!=null,fix=ms(st.fixTime)||ms(st.time);
+    const my=cmds.filter(c=>c.ownerUid===uid),pend=my.some(c=>c.status==="pending"),conf=my.find(c=>c.status==="confirmed");
+    const lc=my.find(c=>c.type==="lost_on"||c.type==="lost_off"),isLost=lc&&lc.type==="lost_on";
+    const sim=mine.find(e=>e.type==="sim_changed"&&Date.now()-ms(e.time)<7*864e5);
+    const theft=mine.find(e=>/^failed_unlock/.test(e.type||"")&&Date.now()-ms(e.time)<864e5);
+    const off_=st.lastType==="power_off";
+    isOn?on++:off++;if(isLost)lost++;
+    const report=`PG360 ${name} (${st.device||dev.model||"phone"}): last report ${ago(seen)}, battery ${st.battery>=0?st.battery+"%":"?"}`+(hasLoc?`. Last location ${mapUrl(st.lat,st.lng)} (fixed ${when(fix)})`:". No location yet.");
+    const photos=mine.filter(e=>e.photoBase64).slice(0,6);
+    return `<div class="card"><b>${esc(name)}</b> <small>${esc(st.device||dev.model||"")}</small><br>
+    <span class="b ${isOn?"ONLINE":"OFFLINE"}">${isOn?"ONLINE":"OFFLINE"}</span>
+    ${hasLoc&&Date.now()-fix>30*6e4?'<span class="b STALE">LOCATION STALE</span>':""}
+    ${pend?'<span class="b PEND">COMMAND PENDING</span>':conf?'<span class="b CONF">COMMAND CONFIRMED</span>':""}
+    ${isLost?'<span class="b LOST">DEVICE LOST</span>':""}${st.managed?'<span class="b MGD">MANAGED (company phone)</span>':""}${off_?'<span class="b WARN">SWITCHED OFF</span>':""}
+    ${sim?'<span class="b LOST">SIM CHANGED</span>':""}${theft?'<span class="b WARN">WRONG PIN ATTEMPTS</span>':""}
+    <span class="b ${consents[uid]?.version>0?"ONLINE":"STALE"}">${consents[uid]?.version>0?"CONSENT OK":"NO CONSENT"}</span>
+    <p class="m">Last report: ${esc(ago(seen))} · Battery: ${st.battery>=0?st.battery+"%":"-"}</p>
+    <p>${hasLoc?`Last known location (<b>${esc(ago(fix))}</b>, not live): <a href="${mapUrl(st.lat,st.lng)}" target="_blank" rel="noopener" style="color:var(--au)">red pin on map</a> <small>±${Math.round(st.accuracy||0)} m</small>`:'<span class="m">No location yet</span>'}</p>
+    <div>${photos.map(e=>`<img class="ph" data-big="1" src="${photo(e)}" title="${esc(when(ms(e.time)))}" alt="photo">`).join("")}</div>
+    <div>
+      ${hasLoc?`<a class="btn o" target="_blank" rel="noopener" href="${mapUrl(st.lat,st.lng)}">Map</a>`:""}
+      <button class="o" data-trail="${uid}">Trail on map</button>
+      <a class="btn wa" target="_blank" rel="noopener" href="${wa(report)}">Share on WhatsApp</a></div>
+    <div>${[["locate","Find location"],["alarm","Sound alarm"],["lock","Lock phone"]].map(([t,l])=>`<button data-u="${uid}" data-t="${t}" class="${t==="lock"?"d":""}">${l}</button>`).join("")}
+      <button class="o" data-u="${uid}" data-t="${isLost?"lost_off":"lost_on"}">${isLost?"Clear lost":"Mark lost"}</button>
+      ${st.managed?`<button class="d" data-u="${uid}" data-t="unenroll" data-name="${esc(name)}">Release company management</button>`:""}</div></div>`;
+  });
+  const feed=events.slice(0,30).map(e=>{
+    const nm=consents[e.ownerUid]?.email||(devices.find(d=>d.ownerUid===e.ownerUid)||{}).email||("Phone "+String(e.ownerUid||"").slice(0,6));
+    const hasLoc=e.lat!=null&&e.lng!=null;
+    const txt=`PG360 ALERT ${nm} (${e.device||"phone"}): ${label(e.type)} at ${when(ms(e.time))}. Battery ${e.battery>=0?e.battery+"%":"?"}`+(hasLoc?`. ${mapUrl(e.lat,e.lng)}`:"");
+    return `<div class="ev"><b>${esc(label(e.type))}</b> <span class="m">· ${esc(nm)} · ${esc(when(ms(e.time)))}</span>
+      ${e.delayedSeconds>600?`<small class="m"> (arrived ${Math.round(e.delayedSeconds/60)} min late, phone was offline)</small>`:""}<br>
+      <small class="m">Battery ${e.battery>=0?e.battery+"%":"-"}</small>
+      ${hasLoc?` <a href="${mapUrl(e.lat,e.lng)}" target="_blank" rel="noopener" style="color:var(--au)">map</a>`:""}
+      <a href="${wa(txt)}" target="_blank" rel="noopener" style="color:#25D366"> WhatsApp</a><br>
+      ${e.photoBase64?`<img class="ph" data-big="1" src="${photo(e)}" alt="photo">`:""}</div>`}).join("");
+  root.innerHTML=`<div class="card row"><div><div class="n">${cards.length}</div><small>Phones</small></div><div><div class="n">${on}</div><small>Online</small></div><div><div class="n">${off}</div><small>Offline</small></div><div><div class="n">${lost}</div><small>Lost</small></div><div><div class="n">${alerts24}</div><small>Alerts 24 h</small></div></div>
+  <h2>Staff phones</h2><div class="grid">${cards.join("")||'<div class="card">No phones yet.</div>'}</div>
+  <h2>Latest alerts</h2><div class="card">${feed||'<span class="m">No alerts yet.</span>'}</div>
+  <h2>Administrator activity</h2><div class="card">${audit.map(a=>`<div class="ev"><small>${esc(when(ms(a.at)))} · <b>${esc(a.action)}</b> · ${esc((consents[a.targetUid]||{}).email||String(a.targetUid||"").slice(0,6))}</small></div>`).join("")||'<span class="m">Nothing yet.</span>'}</div>
+  <p class="m">Commands wait up to 24 hours and run when the phone gets internet. A switched-off phone cannot report. Locations are the phone's last known position, not live.</p>`;
+}
+
+root.addEventListener("click",async ev=>{
+  const im=ev.target.closest("img[data-big]");if(im){im.classList.toggle("big");im.classList.toggle("ph");return}
+  const tr=ev.target.closest("button[data-trail]");
+  if(tr){
+    tr.disabled=true;
+    try{
+      const s=await getDocs(query(collection(db,"device_status",tr.dataset.trail,"history"),orderBy("time","desc"),limit(12)));
+      const pts=[];s.docs.reverse().forEach(d=>{const x=d.data();if(x.lat==null)return;const p=x.lat.toFixed(5)+","+x.lng.toFixed(5);if(!pts.length||pts[pts.length-1]!==p)pts.push(p)});
+      if(!pts.length)alert("No location trail yet.");
+      else window.open(pts.length===1?mapUrl(...pts[0].split(",")):"https://www.google.com/maps/dir/"+pts.slice(-10).join("/"),"_blank");
+    }catch(e){alert("Could not load trail: "+e.message)}
+    tr.disabled=false;return;
+  }
+  const b=ev.target.closest("button[data-t]");if(!b)return;
+  const{u,t}=b.dataset;
+  if(t==="unenroll"){
+    const w=prompt("This ENDS company management of "+(b.dataset.name||"this phone")+": the app can be uninstalled and the phone unregistered. Type RELEASE to confirm.");
+    if((w||"").trim().toUpperCase()!=="RELEASE")return;
+  }
+  if(t==="lock"&&!confirm("Lock this phone?"))return;
+  b.disabled=true;
+  try{
+    await addDoc(collection(db,"remote_commands"),{ownerUid:u,type:t,status:"pending",createdAt:serverTimestamp(),expiresAt:Timestamp.fromMillis(Date.now()+864e5),requestedBy:auth.currentUser.email});
+    await addDoc(collection(db,"audit_logs"),{adminUid:auth.currentUser.uid,action:t,targetUid:u,at:serverTimestamp()});
+  }catch(e){alert("Failed: "+e.message)}
+  b.disabled=false;
+});
+
+const watch=(q,fn)=>onSnapshot(q,s=>{fn(s);render()},e=>{root.insertAdjacentHTML("afterbegin",`<div class="card">Error: ${esc(e.message)}</div>`)});
+onAuthStateChanged(auth,u=>{
+  document.getElementById("out").hidden=!u;document.getElementById("who").textContent=u?u.email:"";
+  document.getElementById("enroll").hidden=true;
+  if(!u){root.innerHTML='<div class="card"><p>Administrator sign-in</p><button id="in">Sign in with Google</button></div>';
+    document.getElementById("in").onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(e=>alert("Sign-in failed: "+e.message));return}
+  if(u.uid!==ADMIN_UID){root.innerHTML='<div class="card">Access denied. This account is not the administrator.</div>';return}
+  document.getElementById("enroll").hidden=false;
+  watch(query(collection(db,"device_status")),s=>{status={};s.docs.forEach(d=>status[d.id]=d.data())});
+  watch(query(collection(db,"security_events"),orderBy("time","desc"),limit(40)),s=>events=s.docs.map(d=>({id:d.id,...d.data()})));
+  watch(query(collection(db,"registered_devices")),s=>devices=s.docs.map(d=>({id:d.id,...d.data()})));
+  watch(query(collection(db,"remote_commands"),orderBy("createdAt","desc"),limit(100)),s=>cmds=s.docs.map(d=>({id:d.id,...d.data()})));
+  watch(query(collection(db,"consents")),s=>{consents={};s.docs.forEach(d=>consents[d.id]=d.data())});
+  watch(query(collection(db,"audit_logs"),orderBy("at","desc"),limit(15)),s=>audit=s.docs.map(d=>d.data()));
+});
+document.getElementById("out").onclick=()=>signOut(auth);
+setInterval(()=>{if(auth.currentUser)render()},60000);
+function enrolJson(){
+  const j={"android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME":"com.phoneguard360/com.phoneguard360.AdminReceiver",
+   "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION":document.getElementById("e_url").value.trim(),
+   "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM":document.getElementById("e_sum").value.trim(),
+   "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED":true,
+   "android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE":{"company":document.getElementById("e_co").value.trim()||"Your Company"}};
+  const ssid=document.getElementById("e_ssid").value.trim();
+  if(ssid){j["android.app.extra.PROVISIONING_WIFI_SSID"]=ssid;const pw=document.getElementById("e_pw").value;
+    if(pw){j["android.app.extra.PROVISIONING_WIFI_PASSWORD"]=pw;j["android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE"]="WPA"}}
+  return JSON.stringify(j);
+}
+document.getElementById("e_go").onclick=()=>{
+  const t=enrolJson(),q=document.getElementById("qr");q.innerHTML="";
+  try{new QRCode(q,{text:t,width:300,height:300,correctLevel:QRCode.CorrectLevel.L})}catch(e){q.textContent="QR failed: "+e.message}
+  const p=document.getElementById("e_json");p.textContent=t;p.hidden=false;
+};
+document.getElementById("e_copy").onclick=()=>navigator.clipboard.writeText(enrolJson()).then(()=>alert("Copied"),()=>alert("Copy failed"));   // refresh "x min ago" labels
+</script></body></html>
